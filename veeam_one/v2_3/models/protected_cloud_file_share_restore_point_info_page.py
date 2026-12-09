@@ -52,9 +52,7 @@ class ProtectedCloudFileShareRestorePointInfoPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.protected_cloud_file_share_restore_point_info import (
-            ProtectedCloudFileShareRestorePointInfo,  # noqa: PLC0415
-        )
+        from ..models.protected_cloud_file_share_restore_point_info import ProtectedCloudFileShareRestorePointInfo  # noqa: PLC0415
 
         d = dict(src_dict)
 

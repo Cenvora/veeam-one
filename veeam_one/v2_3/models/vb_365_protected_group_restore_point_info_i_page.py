@@ -52,9 +52,7 @@ class Vb365ProtectedGroupRestorePointInfoIPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.vb_365_protected_group_restore_point_info import (
-            Vb365ProtectedGroupRestorePointInfo,  # noqa: PLC0415
-        )
+        from ..models.vb_365_protected_group_restore_point_info import Vb365ProtectedGroupRestorePointInfo  # noqa: PLC0415
 
         d = dict(src_dict)
 

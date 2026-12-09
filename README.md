@@ -22,22 +22,24 @@ It is not affiliated with, endorsed by, or sponsored by Veeam Software.
 
 | Veeam ONE Version | API Version | Supported |
 | --- | --- | :---: |
+| 13.2 | 2.4 | &#9989; |
 | 13.1 | 2.3 | &#9989; |
 | < 13.1 | < 2.3 | &#10060; |
 
-The checked-in SDK is generated from the Veeam ONE REST API v2.3 OpenAPI specification
-using openapi-python-client.
+The checked-in SDK is generated from the Veeam ONE REST API v2.3 and v2.4 OpenAPI specifications
+using openapi-python-client 0.30 (httpx2). The Smart Client picks the newest API
+version the server reports unless you pass `api_version`.
 
 ## How to support a new API version
 
 1. Download the OpenAPI JSON specification into `openapi_schemas`.
-2. Install the `openapi-python-client` package.
+2. Install `openapi-python-client` 0.30.0 or newer (it generates httpx2 code).
 3. Run the fixer:
-   `python fix_openapi.py .\openapi_schemas\veeam_one_rest_v2.3.json .\openapi_schemas\veeam_one_rest_v2.3_fixed.json`
+   `python fix_openapi.py .\openapi_schemas\veeam_one_rest_v2.4.json .\openapi_schemas\veeam_one_rest_v2.4_fixed.json`
 4. Generate the SDK:
-   `openapi-python-client generate --path ".\openapi_schemas\veeam_one_rest_v2.3_fixed.json" --config openapi-client-config.yaml --output-path ".\veeam_one\v2_3" --overwrite`
+   `openapi-python-client generate --path ".\openapi_schemas\veeam_one_rest_v2.4_fixed.json" --config openapi-client-config.yaml --output-path ".\veeam_one\v2_4" --overwrite`
 5. Move the generated package contents up one level so the versioned package is
-   `veeam_one/v2_3`, then remove generated metadata that belongs to the repository root.
+   `veeam_one/v2_4`, then remove generated metadata that belongs to the repository root.
 6. Fix any generator warnings/errors and verify the generated imports.
 7. Add the API version to `versions.py`.
 8. Add or update pytest coverage for the Smart Client and generated package.
@@ -94,7 +96,7 @@ async def main():
         host="https://one.example:1239",
         username="administrator",
         password="SuperSecretPassword",
-        api_version="2.3",
+        api_version="2.4",
         verify_ssl=False,
     ) as one:
         result = await one.call(
@@ -111,7 +113,7 @@ You can also provide an existing bearer token:
 async with VeeamClient(
     host="https://one.example:1239",
     token="your-bearer-token",
-    api_version="2.3",
+    api_version="2.4",
 ) as one:
     result = await one.call(one.api("about").get_about)
 ```
@@ -135,7 +137,7 @@ base_url = "https://one.example:1239"
 api_version = await detect_api_version(base_url, verify_ssl=False)
 if api_version is None:
     # The server may be unreachable or behind a proxy — choose your own default
-    api_version = "2.3"
+    api_version = "2.4"
 
 one = VeeamClient(host=base_url, username="administrator", password="...", api_version=api_version)
 ```
@@ -150,10 +152,10 @@ from veeam_one.discovery import detect_rest_api
 
 endpoint = await detect_rest_api("one.example", ports=(1239, 443), verify_ssl=False)
 if endpoint:
-    print(endpoint.port, endpoint.api_version)  # e.g. 1239 2.3
+    print(endpoint.port, endpoint.api_version)  # e.g. 1239 2.4
 ```
 
-Both accept `client=` to reuse an existing `httpx.AsyncClient`.
+Both accept `client=` to reuse an existing `httpx2.AsyncClient`.
 
 #### Call an API endpoint
 
@@ -184,8 +186,8 @@ result = await one.call(
 The generated package is also available directly:
 
 ```python
-from veeam_one.v2_3 import AuthenticatedClient
-from veeam_one.v2_3.api.about import about_get_about
+from veeam_one.v2_4 import AuthenticatedClient
+from veeam_one.v2_4.api.about import about_get_about
 
 client = AuthenticatedClient(
     base_url="https://one.example:1239",
@@ -215,7 +217,7 @@ Authentication failures from the Smart Client raise `VeeamAuthenticationError`.
 HTTP and transport errors from the generated client are left as their normal exception types.
 
 ```python
-import httpx
+import httpx2
 
 from veeam_one.client import VeeamAuthenticationError
 
@@ -223,7 +225,7 @@ try:
     result = await one.call(one.api("about").get_about)
 except VeeamAuthenticationError:
     ...  # credentials were rejected
-except (httpx.HTTPError, OSError, TimeoutError):
+except (httpx2.HTTPError, OSError, TimeoutError):
     ...  # the server could not be reached
 ```
 

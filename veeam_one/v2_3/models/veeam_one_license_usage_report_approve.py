@@ -62,9 +62,7 @@ class VeeamOneLicenseUsageReportApprove:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.veeam_one_license_usage_report_approve_workload import (
-            VeeamOneLicenseUsageReportApproveWorkload,  # noqa: PLC0415
-        )
+        from ..models.veeam_one_license_usage_report_approve_workload import VeeamOneLicenseUsageReportApproveWorkload  # noqa: PLC0415
 
         d = dict(src_dict)
         report_id = d.pop("reportId", UNSET)

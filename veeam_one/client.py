@@ -1,6 +1,6 @@
 import importlib
 import ssl
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .versions import VERSION_TO_PACKAGE
@@ -51,7 +51,9 @@ class VeeamClient:
             self.username = username
             self.password = password
         else:
-            raise ValueError("Must provide either 'token' or both 'username' and 'password'")
+            raise ValueError(
+                "Must provide either 'token' or both 'username' and 'password'"
+            )
 
         self.host = host.rstrip("/")
         self.api_version = api_version
@@ -92,12 +94,11 @@ class VeeamClient:
         module = importlib.import_module(
             f"{self.package}.api.authentication.authentication_create_token"
         )
-        body_cls = getattr(
+        body_cls = (
             importlib.import_module(
                 f"{self.package}.models.authentication_create_token_data_body"
-            ),
-            "AuthenticationCreateTokenDataBody",
-        )
+            )
+        ).AuthenticationCreateTokenDataBody
         kwargs = {"grant_type": grant_type}
         if username is not None:
             kwargs["username"] = username
@@ -112,12 +113,11 @@ class VeeamClient:
         return result
 
     async def _login(self, username: str, password: str):
-        grant = getattr(
+        grant = (
             importlib.import_module(
                 f"{self.package}.models.authentication_create_token_data_body_grant_type"
-            ),
-            "AuthenticationCreateTokenDataBodyGrantType",
-        )
+            )
+        ).AuthenticationCreateTokenDataBodyGrantType
         token = await self._request_token(
             grant_type=grant.PASSWORD,
             username=username,
@@ -126,13 +126,13 @@ class VeeamClient:
         self._store_token(token)
 
     def _store_token(self, token):
-        AuthenticatedClient = getattr(
-            importlib.import_module(f"{self.package}.client"), "AuthenticatedClient"
-        )
+        AuthenticatedClient = importlib.import_module(
+            f"{self.package}.client"
+        ).AuthenticatedClient
         self._access_token = token.access_token
         self._refresh_token = token.refresh_token
         expires_in = token.expires_in if isinstance(token.expires_in, int) else 900
-        self._expires_at = datetime.now(timezone.utc) + timedelta(
+        self._expires_at = datetime.now(UTC) + timedelta(
             seconds=max(1, expires_in - 30)
         )
         self._client = AuthenticatedClient(
@@ -145,15 +145,14 @@ class VeeamClient:
     async def _refresh_token_if_needed(self):
         if self.token:
             return
-        if self._expires_at and datetime.now(timezone.utc) < self._expires_at:
+        if self._expires_at and datetime.now(UTC) < self._expires_at:
             return
 
-        grant = getattr(
+        grant = (
             importlib.import_module(
                 f"{self.package}.models.authentication_create_token_data_body_grant_type"
-            ),
-            "AuthenticationCreateTokenDataBodyGrantType",
-        )
+            )
+        ).AuthenticationCreateTokenDataBodyGrantType
         try:
             token = await self._request_token(
                 grant_type=grant.REFRESH_TOKEN,
@@ -183,4 +182,4 @@ class VeeamClient:
 
     async def call(self, fn, *args, **kwargs):
         await self._refresh_token_if_needed()
-        return await fn(client=self._client, *args, **kwargs)
+        return await fn(*args, client=self._client, **kwargs)

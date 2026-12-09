@@ -52,9 +52,7 @@ class ProtectedCloudDatabaseRestorePointInfoPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.protected_cloud_database_restore_point_info import (
-            ProtectedCloudDatabaseRestorePointInfo,  # noqa: PLC0415
-        )
+        from ..models.protected_cloud_database_restore_point_info import ProtectedCloudDatabaseRestorePointInfo  # noqa: PLC0415
 
         d = dict(src_dict)
 

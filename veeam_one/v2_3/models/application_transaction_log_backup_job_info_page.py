@@ -52,9 +52,7 @@ class ApplicationTransactionLogBackupJobInfoPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.application_transaction_log_backup_job_info import (
-            ApplicationTransactionLogBackupJobInfo,  # noqa: PLC0415
-        )
+        from ..models.application_transaction_log_backup_job_info import ApplicationTransactionLogBackupJobInfo  # noqa: PLC0415
 
         d = dict(src_dict)
 
