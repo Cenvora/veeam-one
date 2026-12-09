@@ -2,4 +2,4 @@
 
 from .client import VeeamAuthenticationError, VeeamClient
 
-__all__ = ("VeeamClient", "VeeamAuthenticationError")
+__all__ = ("VeeamAuthenticationError", "VeeamClient")

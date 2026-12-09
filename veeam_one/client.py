@@ -21,7 +21,8 @@ class ApiNamespace:
             try:
                 return importlib.import_module(f"{self._base}.{prefix}_{name}").asyncio
             except ModuleNotFoundError:
-                raise exc
+                # Report the name the caller asked for; the prefixed fallback failing too adds nothing
+                raise exc from None
 
 
 class VeeamAuthenticationError(PermissionError):

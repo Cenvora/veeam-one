@@ -210,7 +210,7 @@ async def detect_rest_api(
 
     answered = {
         (port, version)
-        for (port, version), result in zip(attempts, results)
+        for (port, version), result in zip(attempts, results, strict=True)
         if isinstance(result, str)
     }
     if not answered:
