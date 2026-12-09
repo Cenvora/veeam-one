@@ -52,9 +52,7 @@ class Vb365ProtectedSiteRestorePointInfoPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.vb_365_protected_site_restore_point_info import (
-            Vb365ProtectedSiteRestorePointInfo,  # noqa: PLC0415
-        )
+        from ..models.vb_365_protected_site_restore_point_info import Vb365ProtectedSiteRestorePointInfo  # noqa: PLC0415
 
         d = dict(src_dict)
 

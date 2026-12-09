@@ -1,10 +1,10 @@
 """Tests for API version detection.
 
-Served against httpx.MockTransport, so the probing behaviour is exercised for real rather
+Served against httpx2.MockTransport, so the probing behaviour is exercised for real rather
 than mocked out.
 """
 
-import httpx
+import httpx2
 import pytest
 
 from veeam_one.discovery import (
@@ -23,7 +23,7 @@ CANDIDATES = ["2.1", "2.2", "2.3"]
 
 
 def make_client(served, status_for_unserved=400, served_status=401, fail_with=None):
-    """An httpx client whose server routes only the given versions.
+    """An httpx2 client whose server routes only the given versions.
 
     A served version answers 401 by default, which is what an unauthenticated probe of a
     real server gets: the route exists and the bearer token is missing.
@@ -36,10 +36,10 @@ def make_client(served, status_for_unserved=400, served_status=401, fail_with=No
             raise fail_with
         for version in served:
             if request.url.path == f"/api/v{version}/about":
-                return httpx.Response(served_status)
-        return httpx.Response(status_for_unserved)
+                return httpx2.Response(served_status)
+        return httpx2.Response(status_for_unserved)
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), requested
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler)), requested
 
 
 def test_probe_url_uses_the_versioned_path():
@@ -140,14 +140,14 @@ async def test_returns_none_when_no_version_answers():
 
 @pytest.mark.asyncio
 async def test_returns_none_when_the_server_is_unreachable():
-    client, _ = make_client(served=[], fail_with=httpx.ConnectError("unreachable"))
+    client, _ = make_client(served=[], fail_with=httpx2.ConnectError("unreachable"))
 
     assert await detect_api_version(BASE_URL, client=client) is None
 
 
 @pytest.mark.asyncio
 async def test_returns_none_when_a_probe_times_out():
-    client, _ = make_client(served=[], fail_with=httpx.ReadTimeout("too slow"))
+    client, _ = make_client(served=[], fail_with=httpx2.ReadTimeout("too slow"))
 
     assert await detect_api_version(BASE_URL, client=client) is None
 
@@ -159,13 +159,13 @@ async def test_a_single_failing_probe_does_not_hide_the_others():
 
     def handler(request):
         if request.url.path == "/api/v2.3/about":
-            raise httpx.ReadTimeout("too slow")
+            raise httpx2.ReadTimeout("too slow")
         if request.url.path == "/api/v2.2/about":
             calls["n"] += 1
-            return httpx.Response(401)
-        return httpx.Response(400)
+            return httpx2.Response(401)
+        return httpx2.Response(400)
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
     detected = await detect_api_version(BASE_URL, client=client, versions=CANDIDATES)
 
@@ -220,7 +220,7 @@ async def test_detected_version_is_usable_with_veeam_client():
 def make_endpoint_client(served, fail_with=None):
     """A client whose server routes only the given (port, version) pairs.
 
-    httpx reports url.port as None for a scheme's default port, so an https URL written as
+    httpx2 reports url.port as None for a scheme's default port, so an https URL written as
     ":443" arrives here with no port at all — hence the fallback. A real server still sees
     the TCP port it was reached on.
     """
@@ -235,10 +235,10 @@ def make_endpoint_client(served, fail_with=None):
             raise fail_with
         for port, version in served:
             if port_of(request) == port and request.url.path == f"/api/v{version}/about":
-                return httpx.Response(401)
-        return httpx.Response(400)
+                return httpx2.Response(401)
+        return httpx2.Response(400)
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), requested
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler)), requested
 
 
 @pytest.mark.asyncio
@@ -292,7 +292,7 @@ async def test_returns_none_when_no_port_answers():
 
 @pytest.mark.asyncio
 async def test_returns_none_when_the_host_is_unreachable():
-    client, _ = make_endpoint_client([], fail_with=httpx.ConnectError("no route"))
+    client, _ = make_endpoint_client([], fail_with=httpx2.ConnectError("no route"))
 
     assert await detect_rest_api("one.example.com", client=client) is None
 
