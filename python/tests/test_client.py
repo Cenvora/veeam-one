@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import veeam_one
-from veeam_one import ApiError, ArgumentError, NotInVersionError, SessionError, VeeamClient
-from veeam_one.models import VeeamOneLogsRequest
+from veeam_one import ApiError, ArgumentError, NotInVersionError, SessionError, VeeamClient, models
 
+TASK = "00000000-0000-0000-0000-0000000000aa"
 TEMPLATES = [{"alarmTemplateId": i, "name": f"alarm {i}"} for i in range(5)]
 REVOKED = 999  # a template id the mock answers with 401 even after a fresh login
 UNHEALTHY = {"title": "Service Unavailable", "status": 503, "detail": "database offline"}
@@ -45,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/revoke":
             self._send(200)
         elif self.path == "/api/v2.4/about/logs":
-            self._send(200, {"taskId": "task-1", "request": json.loads(body)})
+            self._send(200, {"id": TASK, "state": "Running", "result": json.loads(body)})
         else:
             self._send(404, problem(404, "Not Found", "no route"))
 
@@ -87,12 +89,35 @@ def server():
 
 
 async def connect(url: str, version: str = "2.4") -> VeeamClient:
-    return await VeeamClient.connect(url, "svc", "pw", api_version=version)
+    return await VeeamClient(url, version, username="svc", password="pw").connect()
 
 
 def test_module_metadata():
     assert set(veeam_one.KNOWN_VERSIONS) >= {"2.3", "2.4"}
-    assert "alarms_get_alarm_templates_all" in dir(VeeamClient.__new__(VeeamClient))
+    assert "alarms_get_alarm_templates_all" in dir(VeeamClient("vone", username="u", password="p"))
+    with pytest.raises(ValueError, match=r"9\.9"):
+        VeeamClient("vone", "9.9", username="u", password="p")
+
+
+def test_0x_constructor_signature():
+    # 0.x: (host, api_version, verify_ssl, username, password, token, timeout)
+    client = VeeamClient("vone", "2.4", False, "u", "p", None, 12.0)
+    assert client.api_version == "2.4"
+    assert client.timeout == 12.0
+    with pytest.raises(ValueError, match="either 'token' or both"):
+        VeeamClient("vone", "2.4", username="u")
+    assert veeam_one.VeeamAuthenticationError is veeam_one.AuthError
+    from veeam_one.client import VeeamAuthenticationError
+
+    assert issubclass(VeeamAuthenticationError, PermissionError)
+
+
+async def test_token_skips_the_password_grant(server):
+    vone = await VeeamClient(server, "2.4", token="given").connect()
+    tpl = await vone.alarms_get_alarm_template(1)
+    assert tpl.alarm_template_id == 1
+    assert [e[1] for e in Handler.log] == ["/api/v2.4/alarms/templates/1"]
+    assert Handler.log[0][2]["authorization"] == "Bearer given"
 
 
 def test_supports_tracks_operation_and_parameter_versions():
@@ -123,7 +148,9 @@ async def test_snake_case_methods_and_positional_path_param(server):
     vone = await connect(server)
     assert vone.api_version == "2.4"
     tpl = await vone.alarms_get_alarm_template(2)
-    assert tpl == {"alarmTemplateId": 2, "name": "alarm 2"}
+    assert isinstance(tpl, models.AlarmTemplateInfo)
+    assert (tpl.alarm_template_id, tpl.name) == (2, "alarm 2")
+    assert tpl.to_dict() == {"alarmTemplateId": 2, "name": "alarm 2"}
     method, path, headers, _ = Handler.log[-1]
     assert (method, path) == ("GET", "/api/v2.4/alarms/templates/2")
     assert headers["authorization"] == "Bearer t1"
@@ -132,7 +159,8 @@ async def test_snake_case_methods_and_positional_path_param(server):
 async def test_all_variant_follows_pagination(server):
     vone = await connect(server)
     templates = await vone.alarms_get_alarm_templates_all(filter_="name eq 'x'")
-    assert templates == TEMPLATES
+    assert all(isinstance(t, models.AlarmTemplateInfo) for t in templates)
+    assert [t.to_dict() for t in templates] == TEMPLATES
     first = parse_qs(urlparse(Handler.log[1][1]).query)
     assert first["Filter"] == ["name eq 'x'"]
     assert len([e for e in Handler.log if e[1].startswith("/api/v2.4/alarms/templates?")]) == 3
@@ -140,9 +168,14 @@ async def test_all_variant_follows_pagination(server):
 
 async def test_body_keyword(server):
     vone = await connect(server)
-    req: VeeamOneLogsRequest = {"fromDate": "2026-12-01T00:00:00Z"}
+    req = models.VeeamOneLogsRequest.from_dict({"fromDate": "2026-12-01T00:00:00Z"})
     task = await vone.about_start_veeam_one_logs_task(body=req)
-    assert task == {"taskId": "task-1", "request": req}
+    assert isinstance(task, models.AsyncTaskStatus)
+    assert task.id == uuid.UUID(TASK)
+    assert task.state is models.AsyncTaskState.RUNNING
+    assert task.result == {"fromDate": "2026-12-01T00:00:00Z"}
+    raw = await vone.call_raw("about_start_veeam_one_logs_task", body={"fromDate": "2026-12-02T00:00:00Z"})
+    assert raw["result"] == {"fromDate": "2026-12-02T00:00:00Z"}
     assert Handler.log[-1][:2] == ("POST", "/api/v2.4/about/logs")
 
 
@@ -209,7 +242,8 @@ async def test_detect_rest_api_none_and_endpoint_shape():
 
 
 async def test_connect_detects_version(server):
-    async with await VeeamClient.connect(server, "svc", "pw", timeout=5.5) as vone:
+    async with VeeamClient(server, username="svc", password="pw", timeout=5.5) as vone:
+        await vone.connect()
         assert vone.api_version == "2.3"
 
 
@@ -231,3 +265,13 @@ def test_supports_keeps_newest_operations_on_newer_servers():
 def test_supports_compares_versions_numerically_and_rejects_junk():
     assert veeam_one.supports("v2.4", "about_get_about")
     assert not veeam_one.supports("latest", "about_get_about")
+
+
+def test_0x_import_paths():
+    # Served by a meta-path finder, so type checkers cannot see them: import by name.
+    v = "veeam_one.v2_4"
+    templates = importlib.import_module(f"{v}.api.alarms").alarms_get_alarm_templates
+    assert importlib.import_module(f"{v}.models").AlarmTemplateInfo is models.AlarmTemplateInfo
+    assert importlib.import_module(f"{v}.models.alarm_template_info").AlarmTemplateInfo is models.AlarmTemplateInfo
+    assert issubclass(importlib.import_module(f"{v}.errors").UnexpectedStatus, veeam_one.ApiError)
+    assert callable(templates.asyncio)

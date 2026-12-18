@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 use url::Url;
@@ -34,8 +35,15 @@ const DEFAULT_PAGE: u64 = 1000;
 pub struct Config {
     /// e.g. `https://vone.example.com:1239`
     pub base_url: String,
+    #[serde(default)]
     pub username: String,
+    #[serde(default)]
     pub password: String,
+    /// An access token to use instead of logging in. It is never refreshed: once the
+    /// server refuses it, calls fail with an auth error unless a username and password
+    /// are given too.
+    #[serde(default)]
+    pub token: Option<String>,
     /// `None` detects the newest version both sides speak.
     #[serde(default)]
     pub api_version: Option<String>,
@@ -63,6 +71,7 @@ impl fmt::Debug for Config {
             .field("base_url", &self.base_url)
             .field("username", &self.username)
             .field("password", &"<redacted>")
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .field("api_version", &self.api_version)
             .field("verify_tls", &self.verify_tls)
             .finish_non_exhaustive()
@@ -126,13 +135,27 @@ impl Client {
             Some(v) => v.parse()?,
             None => detect_version(&http, &base).await?,
         };
+        let given = config.token.map(|access| Token {
+            access,
+            refresh: None,
+            // Until the server refuses it; a 401 marks it expired.
+            expires_at: Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600),
+        });
+        if given.is_none() && config.username.is_empty() {
+            return Err(Error::Config(
+                "give a token or a username and password".into(),
+            ));
+        }
         let client = Self {
             http,
             base,
             version,
             username: config.username,
             password: config.password,
-            token: Mutex::new(TokenSlot::default()),
+            token: Mutex::new(TokenSlot {
+                token: given,
+                cooldown_until: None,
+            }),
         };
         client.access_token().await?;
         Ok(client)
@@ -150,6 +173,19 @@ impl Client {
         params: &Map<String, Value>,
         body: Option<&Value>,
     ) -> Result<Value> {
+        let raw = self.call_raw(op, params, body).await?;
+        Ok(serde_json::from_slice(&raw)?)
+    }
+
+    /// Like [`call`](Self::call), but returns the response body as checked JSON bytes
+    /// (`null` when the operation returns nothing), so a wrapper can hand them on
+    /// without building and re-encoding a [`Value`].
+    pub async fn call_raw(
+        &self,
+        op: &str,
+        params: &Map<String, Value>,
+        body: Option<&Value>,
+    ) -> Result<Vec<u8>> {
         let op = Operation::find(op).ok_or_else(|| Error::UnknownOperation(op.to_string()))?;
         let req = self.prepare(op, params, body)?;
         let token = self.access_token().await?;
@@ -176,6 +212,26 @@ impl Client {
 
     /// Call a paginated operation and return every item of every page.
     pub async fn call_all(&self, op_name: &str, params: &Map<String, Value>) -> Result<Vec<Value>> {
+        let raw = self.call_all_raw(op_name, params).await?;
+        Ok(serde_json::from_slice(&raw)?)
+    }
+
+    /// Like [`call_all`](Self::call_all), but returns the items as one JSON array in bytes,
+    /// copied from the pages without building a [`Value`] for each.
+    pub async fn call_all_raw(
+        &self,
+        op_name: &str,
+        params: &Map<String, Value>,
+    ) -> Result<Vec<u8>> {
+        /// The parts of a page `call_all_raw` reads; items stay unparsed.
+        #[derive(Deserialize)]
+        struct Page<'a> {
+            #[serde(borrow)]
+            items: Option<&'a RawValue>,
+            // Loose type: an odd total must not cost the page its items.
+            #[serde(rename = "totalCount")]
+            total_count: Option<Value>,
+        }
         let op =
             Operation::find(op_name).ok_or_else(|| Error::UnknownOperation(op_name.to_string()))?;
         if !op.is_paginated() {
@@ -189,12 +245,14 @@ impl Client {
             .max(1);
         params.insert("Limit".into(), page.into());
         let mut offset = params.get("Offset").and_then(Value::as_u64).unwrap_or(0);
-        let mut items = Vec::new();
+        let mut items = b"[".to_vec();
+        let mut first = true;
         loop {
             params.insert("Offset".into(), offset.into());
-            let mut result = self.call(op.id, &params, None).await?;
-            let page_items = match result.get_mut("items").map(Value::take) {
-                Some(Value::Array(page_items)) => page_items,
+            let raw = self.call_raw(op.id, &params, None).await?;
+            let result: Option<Page<'_>> = serde_json::from_slice(&raw).ok();
+            let page_items: Vec<&RawValue> = match result.as_ref().and_then(|r| r.items) {
+                Some(r) if r.get().starts_with('[') => serde_json::from_str(r.get())?,
                 _ => {
                     return Err(Error::Unsupported(format!(
                         "{} response has no items array",
@@ -202,17 +260,29 @@ impl Client {
                     )));
                 }
             };
+            for item in &page_items {
+                if !first {
+                    items.push(b',');
+                }
+                first = false;
+                items.extend_from_slice(item.get().as_bytes());
+            }
             let got = page_items.len() as u64;
-            items.extend(page_items);
             offset += got;
             // Stop at the total the server reports, or on a short page (the server may
             // cap the limit below ours, so a short page only counts when it is empty or
             // there is no total to go by).
-            match result.get("totalCount").and_then(Value::as_u64) {
-                Some(total) if got == 0 || offset >= total => return Ok(items),
-                Some(_) => {}
-                None if got == 0 || got < page => return Ok(items),
-                None => {}
+            let total = result
+                .as_ref()
+                .and_then(|r| r.total_count.as_ref())
+                .and_then(Value::as_u64);
+            let done = match total {
+                Some(total) => got == 0 || offset >= total,
+                None => got == 0 || got < page,
+            };
+            if done {
+                items.push(b']');
+                return Ok(items);
             }
         }
     }
@@ -447,6 +517,16 @@ impl Client {
                 Err(_) => tokio::time::sleep(FALLBACK_PAUSE).await,
             }
         }
+        if self.username.is_empty() {
+            // Token-only: nothing to log in with once the given token is refused.
+            return Err((
+                Error::Auth {
+                    status: 401,
+                    message: "the access token was refused and no password was given".into(),
+                },
+                None,
+            ));
+        }
         self.grant(&[
             ("grant_type", "password"),
             ("username", &self.username),
@@ -537,15 +617,17 @@ async fn detect_version(http: &reqwest::Client, base: &Url) -> Result<ApiVersion
     }))
 }
 
-async fn read_response(op: &Operation, resp: reqwest::Response) -> Result<Value> {
+async fn read_response(op: &Operation, resp: reqwest::Response) -> Result<Vec<u8>> {
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
     let bytes = resp.bytes().await?;
     if bytes.is_empty() || op.response == ResponseKind::Empty {
-        return Ok(Value::Null);
+        return Ok(b"null".to_vec());
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    // Check the body is JSON without building it, so bad bodies still fail here.
+    serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)?;
+    Ok(Vec::from(bytes))
 }
 
 async fn api_error(resp: reqwest::Response) -> Error {

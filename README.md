@@ -16,15 +16,15 @@ One Rust core with Python and Go wrappers for the Veeam ONE REST API
 This project is an independent, open source client for the Veeam ONE <a href="https://helpcenter.veeam.com/docs/one/rest/reference/vone-rest.html">REST API</a>. It is not affiliated with, endorsed by, or sponsored by Veeam Software.
 <!-- Summary -->
 
-> **1.0.** This repository replaces [veeam-one-python](https://github.com/Cenvora/veeam-one-python) and the separate Go SDK. The PyPI package keeps the name `veeam-one`; pin `veeam-one<1` to stay on the 0.x code. [DESIGN.md](DESIGN.md) explains why, and what changes in 1.0.
+> **1.1.** This repository replaces [veeam-one-python](https://github.com/Cenvora/veeam-one-python) and the separate Go SDK. The PyPI package keeps the name `veeam-one`, and 1.1 keeps the 0.x models and imports. [DESIGN.md](DESIGN.md) explains the design and lists what changed from 0.x.
 
 ## Why one core
 
 The HTTP client, login, token refresh, version negotiation and pagination are written once, in Rust. Each language wrapper is a thin layer over that core, so a new Veeam release means one change in one repository instead of one per language.
 
-| | veeam-one 0.3 (Python) | veeam-one 1.0 |
+| | veeam-one 0.3 (Python) | veeam-one 1.1 |
 | --- | --- | --- |
-| Installed, with dependencies | 9.5 MB, 1,818 files | 3.7 MB, 13 files |
+| Installed, with dependencies | 9.4 MB, 1,818 files | 11.3 MB, 186 files |
 | API versions | one generated package per version | one operation table for all versions |
 | Languages | Python | Python, Go, Rust |
 
@@ -34,7 +34,7 @@ The HTTP client, login, token refresh, version negotiation and pagination are wr
 | Go ≥1.25 | `github.com/Cenvora/veeam-one/go/vone` | C ABI library loaded with purego (no cgo) |
 | Rust | `veeam-one-core` crate | native |
 
-[benchmarks/](benchmarks/README.md) compares 0.3.1 and 1.0 on startup, memory, latency and CPU.
+[benchmarks/](benchmarks/README.md) compares 0.3.1 and 1.1 on startup, memory, latency and CPU.
 
 ## Supported Versions
 
@@ -84,23 +84,26 @@ maturin develop            # builds the Rust core and installs the Python packag
 ### Python
 
 #### Create a client and connect
+The client keeps the 0.x API: build it, then `connect()` (or let the first call connect).
+
 ```python
 import asyncio
 from veeam_one import VeeamClient
 
 
 async def main():
-    vone = await VeeamClient.connect(
+    vone = VeeamClient(
         "https://vone.example.com:1239",
-        "administrator",
-        "SuperSecretPassword",
-        verify_tls=False,  # Veeam ONE ships a self-signed certificate
+        verify_ssl=False,  # Veeam ONE ships a self-signed certificate
+        username="administrator",
+        password="SuperSecretPassword",
     )
+    await vone.connect()
     print(vone.api_version)  # negotiated, e.g. "2.4"
 
     # use the client...
 
-    await vone.logout()
+    await vone.close()
 
 
 asyncio.run(main())
@@ -109,11 +112,11 @@ asyncio.run(main())
 `VeeamClient` is also an async context manager that logs out on exit:
 
 ```python
-async with await VeeamClient.connect(base_url, username, password) as vone:
+async with VeeamClient(base_url, username=username, password=password) as vone:
     ...
 ```
 
-If you leave `api_version` unset, the client picks the newest version that both the server and this library speak. Pass `api_version="2.3"` to pin one. Instead of `verify_tls=False`, you can trust the server's own certificate with `ca_pem="-----BEGIN CERTIFICATE-----..."`.
+If you leave `api_version` unset, the client picks the newest version that both the server and this library speak. Pass `api_version="2.3"` to pin one. `verify_ssl` takes `True`, `False`, a CA bundle path or an `ssl.SSLContext`, as in 0.x; `ca_pem="-----BEGIN CERTIFICATE-----..."` trusts a certificate given as text. Instead of a username and password you can pass an existing access token with `token=`; the client uses it as is and never refreshes it.
 
 #### Timeouts
 Every request times out after 30 seconds by default. Pass `timeout=` in seconds to change it.
@@ -125,13 +128,13 @@ The REST API has no endpoint that reports its supported versions. `detect_api_ve
 ```python
 from veeam_one import detect_api_version, detect_rest_api
 
-api_version = await detect_api_version("https://vone.example.com:1239", verify_tls=False)
+api_version = await detect_api_version("https://vone.example.com:1239", verify_ssl=False)
 ```
 
 If you don't know the port either, `detect_rest_api` finds both at once. Veeam ONE serves the REST API on 1239 by default; pass `ports=` if yours was changed:
 
 ```python
-endpoint = await detect_rest_api("vone.example.com", verify_tls=False)
+endpoint = await detect_rest_api("vone.example.com", verify_ssl=False)
 if endpoint:
     print(endpoint.port, endpoint.api_version)  # e.g. 1239 2.4
     base_url = f"https://vone.example.com{endpoint.base_url_suffix}"
@@ -149,27 +152,26 @@ supports("2.4", "alarms_get_triggered_alarms", "limit")  # True
 ```
 
 #### Call an API endpoint
-Every operation is a method named after its operation ID in snake_case. Path parameters can be positional, and everything else is a keyword argument. Results are plain JSON (`dict` or `list`), exactly as the server sends them.
-
-```python
-about = await vone.about_get_about()
-template = await vone.alarms_get_alarm_template(42)
-page = await vone.alarms_get_triggered_alarms(limit=100, sort="...")
-```
-
-Generated stubs type every method, argument and result. Responses and request bodies are `TypedDict`s from `veeam_one.models`, and enums are string `Literal`s. A type checker such as [ty](https://github.com/astral-sh/ty) or pyright then catches a misspelt key, a wrong enum value or a bad body before the call is made. At runtime they are still plain dicts, so the typing costs nothing:
+Every operation is a method named after its operation ID in snake_case. Path parameters can be positional, and everything else is a keyword argument. Results are Pydantic models from `veeam_one.models`, with the same class, field and enum names as 0.x:
 
 ```python
 from veeam_one import models
 
-alarms: list[models.TriggeredAlarmInfo2] = await vone.alarms_get_triggered_alarms_all()
-status: models.AlarmStatus = alarms[0]["status"]  # "Error", "Warning", ...
+template = await vone.alarms_get_alarm_template(42)  # models.AlarmTemplateInfo
+alarms = await vone.alarms_get_triggered_alarms_all()  # list[models.TriggeredAlarmInfo2]
+for alarm in alarms:
+    if alarm.status == models.AlarmStatus.ERROR:
+        print(alarm.name, alarm.triggered_time)  # snake_case fields; datetimes and enums are parsed
 ```
 
-Keys keep the server's camelCase (`alarm["triggeredTime"]`), and dates, UUIDs and enums stay strings, exactly as they arrive. A parameter named after a Python keyword gets a trailing underscore (`filter_=`). You can also call any operation by name: `await vone.call("Alarms_GetTriggeredAlarms", {"Limit": 50})`.
+Request bodies can be models or plain dicts. A parameter named after a Python keyword gets a trailing underscore (`filter_=`).
+
+Models accept and keep fields the spec doesn't list (`alarm.additional_properties`, `alarm["newField"]`), and enums accept values the spec doesn't list yet, so a newer server doesn't break parsing. If the server sends a value that contradicts the spec (a string where the spec says a number, say), that value is dropped to `None` with a warning instead of failing the whole call. `to_dict()` and `from_dict()` convert to and from the server's camelCase JSON. To skip the models, `call_raw("alarms_get_alarm_template", {"alarmTemplateId": 42})` and `call_all_raw(...)` return plain JSON.
+
+Code written for 0.x keeps working: `from veeam_one.v2_4.models import AlarmTemplateInfo`, `from veeam_one.v2_4.api.alarms import alarms_get_triggered_alarms` with `await vone.call(alarms_get_triggered_alarms.asyncio, ...)`, `vone.api("alarms")`, and `VeeamAuthenticationError` all resolve to the new classes. The one difference: a failed call raises (see Errors below) instead of returning an error model.
 
 #### Pagination
-List operations take `offset` and `limit` and return one page (`{"items", "totalCount"}`). Every paginated operation has an `_all` twin that follows the pages for you and returns the combined `items`:
+List operations take `offset` and `limit` and return one page (`models.TriggeredAlarmInfo2Page` and the like, with `items` and `total_count`). Every paginated operation has an `_all` twin that follows the pages for you and returns the combined `items`:
 
 ```python
 page = await vone.alarms_get_triggered_alarms(limit=50, offset=0)
@@ -207,14 +209,23 @@ if err != nil {
 }
 defer c.Logout(ctx)
 
-var tmpl struct{ AlarmTemplateID int; Name string }
-err = c.CallInto(ctx, vone.OpAlarms_GetAlarmTemplate, vone.Params{"alarmTemplateId": 42}, nil, &tmpl)
+// One typed method per operation, named after its operationId, returning structs from vone/models.
+tmpl, err := c.Alarms_GetAlarmTemplate(ctx, 42) // *models.AlarmTemplateInfo
+fmt.Println(*tmpl.Name)
 
-alarms, err := c.CallAll(ctx, vone.OpAlarms_GetTriggeredAlarms, nil)
+// Optional query parameters go in a <Name>Params struct.
+page, err := c.Alarms_GetTriggeredAlarms(ctx, &vone.Alarms_GetTriggeredAlarmsParams{Limit: vone.Ptr(int64(50))}) // *models.TriggeredAlarmInfo2Page
+
+// <Name>All follows the pagination for you and returns every item.
+alarms, err := c.Alarms_GetTriggeredAlarmsAll(ctx, nil) // []models.TriggeredAlarmInfo2
 
 // Find the port and API version without credentials (nil ports means 1239).
 endpoint, err := vone.DetectRESTAPI(ctx, "vone.example.com", nil, vone.ProbeOptions{InsecureSkipVerify: true})
 ```
+
+Each method's doc comment names the HTTP route and the first API version that has it; calling it against an older server returns a `not_in_version` error.
+
+Fields are pointers, so a field the server left out is `nil`. Date-time fields are `models.Time`, which embeds `time.Time`, reads timestamps with or without a zone, and keeps text it can't parse in `Raw`. When a server sends a value of the wrong type for a field, the call still succeeds: that field is left zero and `Config.OnSpecMismatch` is called, or a warning is logged with `log/slog` if it's nil. The untyped `Call`, `CallInto` and `CallAll` (`json.RawMessage`) take the same operations.
 
 Errors are `*vone.Error` values. Each has a `Kind`: `api`, `auth`, `session`, `not_in_version`, `unsupported`, `transport` or `argument`. API errors also carry `Status` and `Code`.
 

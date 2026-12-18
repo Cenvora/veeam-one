@@ -45,11 +45,12 @@ async def make():
             return len(r.items)
 
         return vc, alarms
-    vc = await VeeamClient.connect(BASE, "u", "p", api_version=VER, verify_tls=False)
+    vc = VeeamClient(BASE, VER, verify_ssl=False, username="u", password="p")
+    await vc.connect()
 
     async def alarms():
-        r = await vc.alarms_get_triggered_alarms(limit=200, offset=0)
-        return len(r["items"])
+        r = await vc.alarms_get_triggered_alarms(limit=200, offset=0)  # models.TriggeredAlarmInfo2Page
+        return len(r.items)
 
     return vc, alarms
 
