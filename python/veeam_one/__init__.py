@@ -49,45 +49,17 @@ __version__: str = _core.__version__
 
 KNOWN_VERSIONS: list[str] = _core.known_versions()
 _OPS: dict[str, dict[str, Any]] = {op["snake"]: op for op in _core.operations()}
-_BY_ID: dict[str, dict[str, Any]] = {op["id"]: op for op in _OPS.values()}
-
-
-def _version_key(version: str) -> tuple[int, ...]:
-    """``"2.4"`` (or ``"v2.4"``) -> ``(2, 4)``, so ``"2.10"`` sorts after ``"2.9"``."""
-    try:
-        return tuple(int(part) for part in version.removeprefix("v").split("."))
-    except ValueError:
-        raise ArgumentError(f"not an API version: {version!r}") from None
-
-
-def _within(key: tuple[int, ...], first: str, last: str) -> bool:
-    """Whether ``key`` falls in ``first..last``; a span that reaches the newest known
-    version stays open, so a newer server keeps it (the core's rule)."""
-    if key < _version_key(first):
-        return False
-    return key <= _version_key(last) or _version_key(last) == _version_key(KNOWN_VERSIONS[-1])
 
 
 def supports(api_version: str, operation: str, parameter: str | None = None) -> bool:
     """Whether ``api_version`` has ``operation`` and, if given, its ``parameter``.
 
-    Names are snake_case (``alarms_get_alarm_templates``) or the operationId (``Alarms_GetAlarmTemplates``); ``parameter``
-    is a parameter's snake_case name or ``"body"`` for the request body. Useful to
-    check a feature before calling it: ``supports("2.3", "protected_data_vbr_get_all_application_backup_repositories")`` is False.
+    Names are snake_case or the operationId; ``parameter`` is a parameter's
+    snake_case name or ``"body"`` for the request body. A version newer than any
+    this build knows keeps what the newest one had. Useful to check a feature
+    before calling it: ``supports("2.3", "alarms_get_triggered_alarms", "limit")``.
     """
-    op = _OPS.get(operation) or _BY_ID.get(operation)
-    if op is None:
-        return False
-    key = _version_key(api_version)
-    if not _within(key, op["since"], op["until"]):
-        return False
-    if parameter is None:
-        return True
-    if parameter == "body":
-        first, last = op["body_versions"]
-        return op["body"] and _within(key, first, last)
-    span = op["param_versions"].get(parameter.removesuffix("_"))
-    return span is not None and _within(key, span[0], span[1])
+    return _core.supports(api_version, operation, parameter and parameter.removesuffix("_"))
 
 
 if TYPE_CHECKING:

@@ -178,3 +178,19 @@ func TestConcurrentAndLogout(t *testing.T) {
 		t.Fatalf("call after logout: %v", err)
 	}
 }
+
+func TestSupports(t *testing.T) {
+	for _, c := range []struct {
+		version, op, param string
+		want               bool
+	}{
+		{"2.5", "alarms_get_triggered_alarms", "limit", true},
+		{"2.5", "protected_data_vbr_get_all_protected_file_share_backups", "", false},
+		{"x", "alarms_get_triggered_alarms", "", false},
+	} {
+		got, err := vone.Supports(c.version, c.op, c.param)
+		if err != nil || got != c.want {
+			t.Errorf("Supports(%q, %q, %q) = %v, %v; want %v", c.version, c.op, c.param, got, err, c.want)
+		}
+	}
+}

@@ -230,5 +230,4 @@ def test_supports_keeps_newest_operations_on_newer_servers():
 
 def test_supports_compares_versions_numerically_and_rejects_junk():
     assert veeam_one.supports("v2.4", "about_get_about")
-    with pytest.raises(ArgumentError):
-        veeam_one.supports("latest", "about_get_about")
+    assert not veeam_one.supports("latest", "about_get_about")
