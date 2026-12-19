@@ -15,6 +15,8 @@ fn cfg(uri: &str, version: Option<&str>) -> Config {
         verify_tls: false,
         ca_pem: None,
         timeout_secs: 30.0,
+        follow_redirects: false,
+        max_response_bytes: veeam_one_core::DEFAULT_MAX_RESPONSE_BYTES,
     }
 }
 

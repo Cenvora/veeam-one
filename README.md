@@ -116,7 +116,7 @@ async with VeeamClient(base_url, username=username, password=password) as vone:
     ...
 ```
 
-If you leave `api_version` unset, the client picks the newest version that both the server and this library speak. Pass `api_version="2.3"` to pin one. `verify_ssl` takes `True`, `False`, a CA bundle path or an `ssl.SSLContext`, as in 0.x; `ca_pem="-----BEGIN CERTIFICATE-----..."` trusts a certificate given as text. Instead of a username and password you can pass an existing access token with `token=`; the client uses it as is and never refreshes it.
+If you leave `api_version` unset, the client picks the newest version that both the server and this library speak. Pass `api_version="2.3"` to pin one. `verify_ssl` takes `True`, `False`, a CA bundle path or an `ssl.SSLContext`, as in 0.x; `ca_pem="-----BEGIN CERTIFICATE-----..."` trusts a certificate given as text. Redirects are refused by default (`follow_redirects=True` allows them for a server you trust), and each response body is capped at 16 MiB (`max_response_bytes=0` lifts the cap). The Go client has the same two settings, `FollowRedirects` and `MaxResponseBytes`. Instead of a username and password you can pass an existing access token with `token=`; the client uses it as is and never refreshes it.
 
 #### Timeouts
 Every request times out after 30 seconds by default. Pass `timeout=` in seconds to change it.
