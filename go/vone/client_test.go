@@ -194,3 +194,66 @@ func TestSupports(t *testing.T) {
 		}
 	}
 }
+
+func tokenOK(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"access_token":"t1","refresh_token":"r1","expires_in":3600}`))
+}
+
+func TestRedirectsRefusedByDefault(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer target.Close()
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/token" {
+			tokenOK(w)
+			return
+		}
+		http.Redirect(w, r, target.URL+"/internal", http.StatusFound)
+	}))
+	defer front.Close()
+	c, err := vone.Connect(context.Background(), vone.Config{BaseURL: front.URL, Username: "svc", Password: "pw", APIVersion: "2.4"})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	_, err = c.Call(context.Background(), "About_GetAbout", nil, nil)
+	var e *vone.Error
+	if !errors.As(err, &e) || e.Status != http.StatusFound {
+		t.Fatalf("want the 302 reported as an error, got %#v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("redirect target was requested %d times", hits.Load())
+	}
+}
+
+func TestMaxResponseBytes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/token" {
+			tokenOK(w)
+			return
+		}
+		_, _ = w.Write([]byte(`{"pad":"` + strings.Repeat("x", 4096) + `"}`))
+	}))
+	defer srv.Close()
+	call := func(max int64) error {
+		c, err := vone.Connect(context.Background(), vone.Config{BaseURL: srv.URL, Username: "svc", Password: "pw", APIVersion: "2.4", MaxResponseBytes: max})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Call(context.Background(), "About_GetAbout", nil, nil)
+		return err
+	}
+	var e *vone.Error
+	if err := call(1024); !errors.As(err, &e) || e.Kind != "transport" || !strings.Contains(e.Message, "limit") {
+		t.Fatalf("over the cap: %#v", err)
+	}
+	if err := call(0); err != nil {
+		t.Fatalf("default cap should allow 4 KiB: %v", err)
+	}
+	if err := call(-1); err != nil {
+		t.Fatalf("negative means unlimited: %v", err)
+	}
+}
